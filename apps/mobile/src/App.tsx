@@ -10,6 +10,8 @@ import {
   CONNECTORS,
   GRANT_RESULTS_INSTRUCTION,
   grantTools,
+  browserSearch,
+  webSearchTool,
   normalizeModelId,
   runAgent,
   sanitizeAssistantText,
@@ -540,6 +542,29 @@ export function App() {
         requestBrowseAccess: () =>
           ask('Allow this task to read and operate your visible browser tabs?'),
         extraTools: [
+          // The system prompt tells every assistant to discover sources with web_search. On the
+          // phone it runs in the visible tab (Startpage, then Bing), as on desktop without a key.
+          webSearchTool({
+            signal: abort.signal,
+            browserSearch: browserSearch({
+              // Load the results page directly. Submitting the engine's form from script starts a
+              // navigation the mobile web view does not wait for, so the results could be read
+              // before they exist.
+              runtime: new Proxy(runtime, {
+                // Every call still runs on the task's runtime, so tab state stays shared.
+                get(target, name) {
+                  if (name === 'type' || name === 'pressKey') return undefined;
+                  const value: unknown = Reflect.get(target, name, target);
+                  return typeof value === 'function'
+                    ? (value as (...args: unknown[]) => unknown).bind(target)
+                    : value;
+                },
+              }),
+              activeTabId: () => runtime.activeTabId,
+              signal: abort.signal,
+              presentAction: (tabId) => runtime.presentAction(tabId),
+            }),
+          }),
           ...connectorTools({
             enabled: async () => (await Mobile.getState()).enabledConnectors,
             catalog: async () => [...CONNECTORS, ...(await Mobile.getState()).customConnectors],
